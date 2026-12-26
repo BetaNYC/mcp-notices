@@ -2,7 +2,7 @@
 
 Short notes that BetaNYC's civic data tools show to the people who use them. This file is public. Put nothing private in it.
 
-**Not switched on yet.** The tools do not read this list today. We are building that now.
+The tools at [mcp.beta.nyc](https://mcp.beta.nyc) read this list. A change shows up in about 15 minutes. Copies of the tools on your own computer do not read it yet.
 
 ## Add a message
 
