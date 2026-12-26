@@ -1,0 +1,3 @@
+# BetaNYC messages. How to use this file: README.md
+# One blank line between messages. The highest in the file wins when there are too many.
+
