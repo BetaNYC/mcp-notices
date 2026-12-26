@@ -39,8 +39,10 @@ At most two urgent and two info messages show at a time. If there are more, the 
 ## Rules the checker holds
 
 - Every message has all five lines, and ends after it starts.
-- A message is at most 280 characters.
-- Links go only to sites on the list in [notices.py](notices.py). These words reach many people's AI assistants, so we keep the list short.
+- A message is at most 280 characters. An emoji counts as 2.
+- At most 40 messages that are not over yet.
+- No start or end in the hour when the clocks change.
+- Links are plain `https://` links, and go only to sites on the list in [notices.py](notices.py). These words reach many people's AI assistants, so we keep the list short.
 
 Check it on your own computer: `python3 notices.py`. Run the tests: `python3 -m unittest`.
 

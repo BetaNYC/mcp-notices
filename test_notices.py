@@ -1,6 +1,12 @@
+import json
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from notices import parse
+from notices import main, parse
 
 GOOD = """# a comment
 - level: urgent
@@ -44,6 +50,9 @@ class Notices(unittest.TestCase):
             ("council, 311", "counsel", "no tool named counsel"),
             ("Legistar is down", "x" * 300, "The most is 280"),
             ("Legistar is down", "Legistar\u202e is down", "hidden character"),
+            ("Legistar is down", "\U0001f600" * 141, "The most is 280"),
+            ("2026-12-27 6:00 PM", "2027-03-14 2:30 AM", "clocks change"),
+            ("2026-12-27 6:00 PM", "2027-11-07 1:30 AM", "clocks change"),
             ("  tools: council", "  tool: council", "does not start with"),
             ("PM\n\nlevel", "PM\nlevel", "blank line between"),
         ]:
@@ -53,11 +62,28 @@ class Notices(unittest.TestCase):
 
     def test_links_only_go_to_our_list_of_sites(self):
         ours = "https://mcp.beta.nyc/status"
-        for url in ("https://beta.nyc", "https://2027.open-data.nyc/x", "https://github.com/BetaNYC/mcp-notices"):
+        for url in ("https://beta.nyc", "https://2027.open-data.nyc/x", "https://github.com/BetaNYC/mcp-notices",
+                    "(https://beta.nyc/a?b=1#c),", "beta.nyc", "lab@beta.nyc", "at 9.30, e.g. on N.Y.C. time"):
             self.assertEqual(change(ours, url)[1], [], url)
         for url in ("http://beta.nyc", "https://notbeta.nyc", "https://beta.nyc.evil.com", "https://beta.nyc@evil.com",
-                    "https://github.com/evil/x", "https://github.com/BetaNYC-fake/x", "javascript://beta.nyc"):
+                    "https://github.com/evil/x", "https://github.com/BetaNYC-fake/x", "javascript://beta.nyc",
+                    "https://github.com/BetaNYC/../evil/x", "https://github.com/BetaNYC/%2e%2e/evil/x", "https://github.com/BetaNYC/x/..\\evil",
+                    "https://beta.nyc/ok)[click](https://evil.com/x", "https://beta.nyc/a,https://evil.com", "[x](https://beta.nyc)",
+                    "//evil.com", "evil.com/x", "www.evil.com", "github.com/evil/x", "https://b\u0435ta.nyc"):
             self.assertTrue(change(ours, url)[1], url)
+
+    def test_published_list_leaves_out_what_is_over_and_has_a_limit(self):
+        block = "level: info\ntools: all\nmessage: m{}\nstart: 2020-01-01 9:00 AM\nend: {}-01-01 9:00 AM\n\n"
+        with TemporaryDirectory() as d, patch("notices.__file__", f"{d}/notices.py"), redirect_stdout(StringIO()):
+            out = Path(d, "notices.json")
+            source = "".join(block.format(i, 2021) for i in range(100)) + "".join(block.format(i, 2999) for i in range(40))
+            Path(d, "messages.txt").write_text(source)
+            self.assertEqual(main(["--out", str(out)]), 0)
+            self.assertEqual(len(json.loads(out.read_text())["notices"]), 40)
+            out.write_text("last good")
+            Path(d, "messages.txt").write_text(source + block.format("x", 2999))
+            self.assertEqual(main(["--out", str(out)]), 1)
+            self.assertEqual(out.read_text(), "last good")
 
 
 if __name__ == "__main__":

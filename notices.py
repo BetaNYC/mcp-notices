@@ -14,13 +14,13 @@ import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 NYC = ZoneInfo("America/New_York")
 FIELDS = ("level", "tools", "message", "start", "end")
 LEVELS = ("urgent", "info")
-MAX_CHARS = 280
+MAX_CHARS = 280  # counted the way the reader (JavaScript) counts: most emoji are 2
+MAX_MESSAGES = 40  # not over yet. Keeps the list under the 64 KB the reader accepts
 # The short name people write -> the server's own name.
 TOOLS = {
     "council": "nyc-council-mcp",
@@ -45,26 +45,48 @@ class Bad(ValueError):
 def when(text: str) -> datetime:
     for fmt in ("%Y-%m-%d %I:%M %p", "%Y-%m-%d %H:%M"):
         try:
-            return datetime.strptime(text.upper(), fmt).replace(tzinfo=NYC).astimezone(timezone.utc)
+            clock = datetime.strptime(text.upper(), fmt)
         except ValueError:
-            pass
+            continue
+        first, second = (clock.replace(tzinfo=NYC, fold=f).astimezone(timezone.utc) for f in (0, 1))
+        if first != second:  # skipped in March, or there twice in November
+            raise Bad(f'"{text}" falls in the hour when the clocks change. Pick a time before 1 AM or after 3 AM')
+        return first
     raise Bad(f'"{text}" is not a time. Write it like 2027-01-31 9:00 AM (New York time)')
 
 
-def link_ok(url: str) -> bool:
-    try:
-        parts = urlsplit(url)
-        if parts.scheme != "https" or parts.username or parts.port:
-            return False
-    except ValueError:
-        return False
-    host = parts.hostname or ""
+def site_ok(host: str, path: str = "") -> bool:
     for site in LINK_SITES:
-        want, _, path = site.partition("/")
-        if host == want or (not path and host.endswith("." + want)):
-            if not path or parts.path.lower().startswith(f"/{path.lower()}/"):
+        want, _, folder = site.partition("/")
+        if folder:
+            if host == want and path.lower().startswith(f"/{folder.lower()}/"):
                 return True
+        elif host == want or host.endswith("." + want):
+            return True
     return False
+
+
+def link_ok(url: str) -> bool:
+    """A plain https link to one of our sites. Any character a page could read as the end of it is refused."""
+    m = re.fullmatch(r"https://([a-z0-9.-]+)(/[A-Za-z0-9/_.~?=&#+-]*)?", url)
+    if not m:
+        return False
+    path = re.split(r"[?#]", m[2] or "")[0]
+    return not {".", ".."} & set(path.split("/")) and site_ok(m[1], path)
+
+
+def bad_link(text: str) -> str | None:
+    """The first link, or bare site name, that does not go to one of our sites."""
+    for word in text.split():
+        word = word.lstrip("(").rstrip(".,;:!?)")
+        if "//" in word or "\\" in word:
+            if not link_ok(word):
+                return word
+        else:  # many apps turn a bare name like example.com into a link
+            for host in re.findall(r"(?:[\w-]+\.)+[^\W\d]\w+", word):
+                if not site_ok(host.lower()):
+                    return word
+    return None
 
 
 def one(fields: dict[str, str]) -> dict:
@@ -79,13 +101,13 @@ def one(fields: dict[str, str]) -> dict:
     if unknown or not names:
         raise Bad(f"no tool named {', '.join(unknown) or '(empty)'}. Use all, or: {', '.join(TOOLS)}")
     text = " ".join(fields["message"].split())
-    if len(text) > MAX_CHARS:
-        raise Bad(f"message is {len(text)} characters. The most is {MAX_CHARS}")
+    length = len(text.encode("utf-16-le", "surrogatepass")) // 2
+    if length > MAX_CHARS:
+        raise Bad(f"message is {length} characters. The most is {MAX_CHARS}")
     if not text.isprintable():
         raise Bad("message has a hidden character. Type it again by hand")
-    for url in re.findall(r"\S*://\S*", text):
-        if not link_ok(url.rstrip(".,;:!?)")):
-            raise Bad(f"the link {url} is not on our list of sites ({', '.join(LINK_SITES)})")
+    if link := bad_link(text):
+        raise Bad(f"the link {link} is not a plain https link to one of our sites ({', '.join(LINK_SITES)})")
     start, end = when(fields["start"]), when(fields["end"])
     if end <= start:
         raise Bad("end is not after start")
@@ -130,18 +152,21 @@ def parse(source: str) -> tuple[list[dict], list[str]]:
 def main(argv: list[str]) -> int:
     out = argv[argv.index("--out") + 1] if "--out" in argv else None
     notices, problems = parse(Path(__file__).with_name("messages.txt").read_text(encoding="utf-8"))
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    current = [n for n in notices if n["end"] > now]
+    if len(current) > MAX_MESSAGES:
+        problems.append(f"{len(current)} messages are not over yet. The most is {MAX_MESSAGES}")
     for p in problems:
         print(f"PROBLEM  {p}")
     if problems:
         print("Nothing was published. The last good list stays up.")
         return 1
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     for n in notices:
         state = "over" if n["end"] <= now else "waiting" if n["start"] > now else "showing"
         print(f"ok  {state:8} {n['level']:7} {', '.join(n['servers'])}: {n['text']}")
     print(f"{len(notices)} message(s), all good.")
     if out:
-        Path(out).write_text(json.dumps({"version": 1, "notices": notices}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        Path(out).write_text(json.dumps({"version": 1, "notices": current}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     return 0
 
 
