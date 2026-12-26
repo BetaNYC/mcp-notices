@@ -1,3 +1,15 @@
 # BetaNYC messages. How to use this file: README.md
 # One blank line between messages. The highest in the file wins when there are too many.
 
+
+level: info
+tools: all
+message: Happy New Year! Please subscribe to BetaNYC's newsletter for community news, events, and tool updates: https://www.beta.nyc/newsletter
+start: 2027-01-01 12:00 AM
+end: 2027-01-16 12:00 AM
+
+level: info
+tools: all
+message: See a mistake in an answer, or have an idea for these tools? Please tell BetaNYC: mcp@beta.nyc
+start: 2027-01-01 12:00 AM
+end: 2027-02-01 12:00 AM
