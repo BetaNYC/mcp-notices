@@ -1,12 +1,13 @@
 import json
 import unittest
 from contextlib import redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from notices import main, parse
+import notices as notices_module
+from notices import main, newest, parse
 
 GOOD = """# a comment
 - level: urgent
@@ -84,6 +85,32 @@ class Notices(unittest.TestCase):
             Path(d, "messages.txt").write_text(source + block.format("x", 2999))
             self.assertEqual(main(["--out", str(out)]), 1)
             self.assertEqual(out.read_text(), "last good")
+
+
+class Versions(unittest.TestCase):
+    def reply(self, body):
+        return patch("notices.urllib.request.urlopen", return_value=BytesIO(body))
+
+    def test_reads_only_a_plain_version(self):
+        with self.reply(b'{"version": "1.10.0"}') as call:
+            self.assertEqual(newest("nyc-311-mcp"), "1.10.0")
+        self.assertEqual(call.call_args[0][0], "https://registry.npmjs.org/@betanyc/nyc-311-mcp/latest")
+        for body in (b'{"version": "2.0.0-rc.1"}', b'{"version": 2}', b'{}', b'[]', b'oops', '{"version": "1.2.٣"}'.encode()):
+            with self.reply(body), redirect_stdout(StringIO()):
+                self.assertIsNone(newest("nyc-311-mcp"))
+
+    def test_only_our_own_packages(self):
+        self.assertEqual(len(notices_module.ON_NPM), 8)
+        self.assertNotIn("mta-mcp", notices_module.ON_NPM)
+        self.assertNotIn("socrata", notices_module.ON_NPM)
+
+    def test_npm_down_still_publishes_the_messages(self):
+        with TemporaryDirectory() as d, redirect_stdout(StringIO()), patch("notices.urllib.request.urlopen", side_effect=OSError):
+            out = Path(d) / "n.json"
+            self.assertEqual(main(["--out", str(out), "--latest"]), 0)
+            listing = json.loads(out.read_text())
+        self.assertEqual(listing["latest"], {})
+        self.assertEqual(listing["version"], 1)
 
 
 if __name__ == "__main__":

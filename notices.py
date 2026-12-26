@@ -3,6 +3,7 @@
 
   python3 notices.py                 check only
   python3 notices.py --out FILE      check, then write the list
+  python3 notices.py --out FILE --latest   also add the newest version of each tool, from npm
 
 Exit 0 when every message is good, 1 when one is not (nothing is written). Python 3.11+, no packages.
 """
@@ -12,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -34,6 +36,10 @@ TOOLS = {
     "mta": "mta-mcp",
     "open-data": "socrata",
 }
+# Published on npm as @betanyc/<name>. The other two are not ours to announce: MTA is not on npm, and the
+# bare name "mta-mcp" there is someone else's.
+ON_NPM = [s for s in TOOLS.values() if s not in ("mta-mcp", "socrata")]
+VERSION = re.compile(r"(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}")
 # These words reach every AI assistant that uses our tools, so a link may only go to these sites.
 LINK_SITES = ("beta.nyc", "open-data.nyc", "nyc.gov", "cityofnewyork.us", "ny.gov", "mta.info", "github.com/BetaNYC")
 
@@ -149,6 +155,17 @@ def parse(source: str) -> tuple[list[dict], list[str]]:
     return notices, problems
 
 
+def newest(server: str) -> str | None:
+    """The newest version on npm, or None: then copies of that tool just say nothing about versions."""
+    try:
+        with urllib.request.urlopen(f"https://registry.npmjs.org/@betanyc/{server}/latest", timeout=20) as res:
+            version = json.loads(res.read(1_000_000)).get("version")
+    except Exception as err:  # npm being down must never hold back an urgent message
+        print(f"note     no version for {server}: {type(err).__name__}")
+        return None
+    return version if isinstance(version, str) and VERSION.fullmatch(version) else None
+
+
 def main(argv: list[str]) -> int:
     out = argv[argv.index("--out") + 1] if "--out" in argv else None
     notices, problems = parse(Path(__file__).with_name("messages.txt").read_text(encoding="utf-8"))
@@ -166,7 +183,11 @@ def main(argv: list[str]) -> int:
         print(f"ok  {state:8} {n['level']:7} {', '.join(n['servers'])}: {n['text']}")
     print(f"{len(notices)} message(s), all good.")
     if out:
-        Path(out).write_text(json.dumps({"version": 1, "notices": current}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        listing: dict = {"version": 1, "notices": current}
+        if "--latest" in argv:
+            listing["latest"] = {s: v for s in ON_NPM if (v := newest(s))}
+            print("newest   " + ", ".join(f"{s} {v}" for s, v in listing["latest"].items()))
+        Path(out).write_text(json.dumps(listing, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     return 0
 
 
