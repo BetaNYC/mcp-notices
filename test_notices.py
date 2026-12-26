@@ -1,7 +1,8 @@
 import json
+import time
 import unittest
 from contextlib import redirect_stdout
-from io import BytesIO, StringIO
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -88,29 +89,48 @@ class Notices(unittest.TestCase):
 
 
 class Versions(unittest.TestCase):
-    def reply(self, body):
-        return patch("notices.urllib.request.urlopen", return_value=BytesIO(body))
+    def ask(self, answer, wait=5):
+        with patch("notices.read", side_effect=answer), patch("notices.NPM_WAIT", wait), redirect_stdout(StringIO()):
+            return newest()
 
     def test_reads_only_a_plain_version(self):
-        with self.reply(b'{"version": "1.10.0"}') as call:
-            self.assertEqual(newest("nyc-311-mcp"), "1.10.0")
-        self.assertEqual(call.call_args[0][0], "https://registry.npmjs.org/@betanyc/nyc-311-mcp/latest")
-        for body in (b'{"version": "2.0.0-rc.1"}', b'{"version": 2}', b'{}', b'[]', b'oops', '{"version": "1.2.٣"}'.encode()):
-            with self.reply(body), redirect_stdout(StringIO()):
-                self.assertIsNone(newest("nyc-311-mcp"))
+        asked = []
+
+        def good(url):
+            asked.append(url)
+            return {"version": "1.10.0"}
+
+        self.assertEqual(self.ask(good), {s: "1.10.0" for s in notices_module.ON_NPM})
+        self.assertIn("https://registry.npmjs.org/@betanyc/nyc-311-mcp/latest", asked)
+        for odd in ({"version": "2.0.0-rc.1"}, {"version": 2}, {}, [], None, {"version": "1.2.٣"}):
+            self.assertEqual(self.ask(lambda url: odd), {})
 
     def test_only_our_own_packages(self):
         self.assertEqual(len(notices_module.ON_NPM), 8)
         self.assertNotIn("mta-mcp", notices_module.ON_NPM)
         self.assertNotIn("socrata", notices_module.ON_NPM)
 
-    def test_npm_down_still_publishes_the_messages(self):
-        with TemporaryDirectory() as d, redirect_stdout(StringIO()), patch("notices.urllib.request.urlopen", side_effect=OSError):
-            out = Path(d) / "n.json"
-            self.assertEqual(main(["--out", str(out), "--latest"]), 0)
-            listing = json.loads(out.read_text())
-        self.assertEqual(listing["latest"], {})
-        self.assertEqual(listing["version"], 1)
+    def test_a_tool_npm_cannot_give_keeps_its_last_number(self):
+        def some(url):
+            if url == notices_module.PUBLISHED:
+                return {"latest": {"nyc-311-mcp": "1.6.0", "nyc-budget-mcp": "2.2.0", "mta-mcp": "9.9.9", "nyc-record-mcp": "x"}}
+            if "nyc-311" in url:
+                return {"version": "1.7.0"}
+            raise OSError
+
+        self.assertEqual(self.ask(some), {"nyc-311-mcp": "1.7.0", "nyc-budget-mcp": "2.2.0"})
+
+    def test_npm_hanging_or_down_still_publishes_the_messages(self):
+        def hang(url):
+            time.sleep(5)
+
+        for answer in (hang, OSError):
+            with TemporaryDirectory() as d, redirect_stdout(StringIO()), patch("notices.read", side_effect=answer), patch("notices.NPM_WAIT", 0.2):
+                out = Path(d) / "n.json"
+                start = time.monotonic()
+                self.assertEqual(main(["--out", str(out), "--latest"]), 0)
+                self.assertLess(time.monotonic() - start, 2)
+                self.assertEqual(json.loads(out.read_text())["latest"], {})
 
 
 if __name__ == "__main__":
