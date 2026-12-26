@@ -4,6 +4,8 @@ Short notes that BetaNYC's civic data tools show to the people who use them. Thi
 
 The tools at [mcp.beta.nyc](https://mcp.beta.nyc) read this list. A change shows up in about 15 minutes. Copies of the tools on your own computer do not read it yet.
 
+The list also holds the newest version number of our eight tools on npm (not `mta` or `open-data`), read every morning. You never type those.
+
 ## Add a message
 
 1. Open [messages.txt](messages.txt) on GitHub and press the pencil.
@@ -45,6 +47,10 @@ At most two urgent and two info messages show at a time. If there are more, the 
 - Links are plain `https://` links, and go only to sites on the list in [notices.py](notices.py). These words reach many people's AI assistants, so we keep the list short.
 
 Check it on your own computer: `python3 notices.py`. Run the tests: `python3 -m unittest`.
+
+## If "a newer version" notes stop
+
+GitHub turns off the morning run when nothing in this repo changes for 60 days. Any edit to `messages.txt` still reads the versions. To turn it back on: **Actions**, **publish**, **Enable workflow**.
 
 ## License
 

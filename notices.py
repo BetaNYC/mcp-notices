@@ -3,6 +3,7 @@
 
   python3 notices.py                 check only
   python3 notices.py --out FILE      check, then write the list
+  python3 notices.py --out FILE --latest   also add the newest version of each tool, from npm
 
 Exit 0 when every message is good, 1 when one is not (nothing is written). Python 3.11+, no packages.
 """
@@ -12,6 +13,9 @@ from __future__ import annotations
 import json
 import re
 import sys
+import threading
+import time
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -34,6 +38,12 @@ TOOLS = {
     "mta": "mta-mcp",
     "open-data": "socrata",
 }
+# Published on npm as @betanyc/<name>. The other two are not ours to announce: MTA is not on npm, and the
+# bare name "mta-mcp" there is someone else's.
+ON_NPM = [s for s in TOOLS.values() if s not in ("mta-mcp", "socrata")]
+NPM_WAIT = 10  # seconds, for all of them together
+PUBLISHED = "https://betanyc.github.io/mcp-notices/notices.json"
+VERSION = re.compile(r"(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}")
 # These words reach every AI assistant that uses our tools, so a link may only go to these sites.
 LINK_SITES = ("beta.nyc", "open-data.nyc", "nyc.gov", "cityofnewyork.us", "ny.gov", "mta.info", "github.com/BetaNYC")
 
@@ -149,6 +159,41 @@ def parse(source: str) -> tuple[list[dict], list[str]]:
     return notices, problems
 
 
+def read(url: str) -> dict:
+    with urllib.request.urlopen(url, timeout=5) as res:
+        return json.loads(res.read(1_000_000))
+
+
+def newest() -> dict[str, str]:
+    """The newest version of each tool on npm. One npm cannot tell us keeps the number we published last.
+
+    Everything is asked at once and given NPM_WAIT seconds in all: npm must never hold back an urgent message.
+    """
+    found: dict[str, object] = {}
+
+    def ask(key: str, url: str) -> None:
+        try:
+            found[key] = read(url)
+        except Exception as err:
+            print(f"note     could not read {key}: {type(err).__name__}")
+
+    urls = {s: f"https://registry.npmjs.org/@betanyc/{s}/latest" for s in ON_NPM} | {"last list": PUBLISHED}
+    threads = [threading.Thread(target=ask, args=u, daemon=True) for u in urls.items()]
+    for t in threads:
+        t.start()
+    end = time.monotonic() + NPM_WAIT
+    for t in threads:
+        t.join(max(0, end - time.monotonic()))
+
+    def pick(source: object, key: str) -> str | None:
+        value = source.get(key) if isinstance(source, dict) else None
+        return value if isinstance(value, str) and VERSION.fullmatch(value) else None
+
+    last = found.get("last list")
+    before = last.get("latest") if isinstance(last, dict) else None
+    return {s: v for s in ON_NPM if (v := pick(found.get(s), "version") or pick(before, s))}
+
+
 def main(argv: list[str]) -> int:
     out = argv[argv.index("--out") + 1] if "--out" in argv else None
     notices, problems = parse(Path(__file__).with_name("messages.txt").read_text(encoding="utf-8"))
@@ -166,7 +211,11 @@ def main(argv: list[str]) -> int:
         print(f"ok  {state:8} {n['level']:7} {', '.join(n['servers'])}: {n['text']}")
     print(f"{len(notices)} message(s), all good.")
     if out:
-        Path(out).write_text(json.dumps({"version": 1, "notices": current}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        listing: dict = {"version": 1, "notices": current}
+        if "--latest" in argv:
+            listing["latest"] = newest()
+            print("newest   " + ", ".join(f"{s} {v}" for s, v in listing["latest"].items()))
+        Path(out).write_text(json.dumps(listing, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     return 0
 
 
